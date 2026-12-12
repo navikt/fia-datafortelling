@@ -10,6 +10,7 @@ Prosjektet bygges med github [workflow](https://docs.github.com/en/actions/writi
 	- [Sett opp virtuelt miljø](#sett-opp-virtuelt-miljø)
 - [Kjør prosjektet](#kjør-prosjektet)
 	- [Bygg og test imaget lokalt](#bygg-og-test-imaget-lokalt)
+	- [Test større endringer i prod-copy](#test-større-endringer-i-prod-copy)
 - [Vedlikehold og videreutvikling](#vedlikehold-og-videreutvikling)
 	- [Python-tester](#python-tester)
 	- [Oppdatering av avhengigheter](#oppdatering-av-avhengigheter)
@@ -101,9 +102,13 @@ Jobben kjører daglige, i intervaller som er definert i cron-utrykket `spec.sche
 
 Velg "Trigger run" fra [NAIS console](https://console.nav.cloud.nais.io/team/pia/prod-gcp/job/fia-datafortelling) og gi gjenkjennelig navn, feks: "ad-hoc".
 
-## Deploy en egen kopi i prod fra en branch
+## Test større endringer i prod-copy
 
-En push til branchen som er angitt i `deploy-prod-copy-branch` i [deploy-workflowen](.github/workflows/deploy.yml), bygger imaget, kjører tester og skanner imaget før workflowen deployer `fia-datafortelling-2` til `prod-gcp`. Skanningen stopper deploy ved fikserbare CRITICAL-funn. Kopien kjører én gang ved deploy, uten daglig tidsplan. Den leser samme prod-datasett som `fia-datafortelling`, men laster opp til en egen Quarto-ressurs. Verdiene ligger i [.nais/prod-copy.yaml](.nais/prod-copy.yaml). Push til denne branchen deployer verken til dev eller til den ordinære prod-jobben.
+Datafortellingen har ikke et eget dev-miljø. BigQuery-datasettet i dev kan brukes lokalt, men har for lite data til å rendre hele fortellingen. En full kjøring mot dev-data kan derfor feile selv om endringen fungerer med prod-data.
+
+Bruk `fia-datafortelling-2` (prod-copy) til å teste større endringer før merge, for eksempel bytte av baseimage eller oppgradering av et bibliotek til en ny hovedversjon. Kopien kjører i `prod-gcp` og leser samme BigQuery-datasett som `fia-datafortelling`, men publiserer til en egen Quarto-ressurs. Verdiene ligger i [.nais/prod-copy.yaml](.nais/prod-copy.yaml).
+
+En push til branchen som er angitt i `deploy-prod-copy-branch` i [deploy-workflowen](.github/workflows/deploy.yml), bygger imaget, kjører tester og skanner imaget før workflowen deployer kopien. Skanningen stopper deploy ved fikserbare CRITICAL-funn. Kopien kjører én gang ved deploy, uten daglig tidsplan. Push til denne branchen deployer ikke den ordinære prod-jobben.
 
 Før første push må teamet bekrefte at `fia-quarto-secrets` i Nais Console for `pia` i `prod-gcp` kan laste opp til den nye Quarto-ressursen, og at ressursen har samme lesetilgang som dagens side. Ingen tokenverdi skal ligge i Git. En ny Naisjob får egen workload-identitet; kontroller at den kan lese prod-BigQuery når Nais har provisjonert tilgangen.
 
