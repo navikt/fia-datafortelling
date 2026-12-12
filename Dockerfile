@@ -14,7 +14,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY src/ src/
-RUN touch README.md && uv sync --frozen --no-dev
+RUN touch README.md && uv sync --frozen --no-dev --no-editable
 
 RUN ["/usr/bin/python", "-c", "import pathlib,sys; pathlib.Path('/tmp/builder-python-version').write_text('.'.join(map(str, sys.version_info[:3])))"]
 
@@ -55,7 +55,6 @@ COPY --from=build /tmp/builder-python-version /tmp/builder-python-version
 RUN ["/usr/bin/python", "-c", "import pathlib,sys; expected=pathlib.Path('/tmp/builder-python-version').read_text(); actual='.'.join(map(str,sys.version_info[:3])); assert actual == expected, f'Python patch mismatch: builder={expected}, runtime={actual}'; pathlib.Path('/tmp/builder-python-version').unlink()"]
 
 COPY --chown=1069:1069 _quarto.yml index.qmd main.py ./
-COPY --chown=1069:1069 src/ /src/
 COPY --chown=1069:1069 datafortelling/ datafortelling/
 COPY --chown=1069:1069 assets/ assets/
 
@@ -66,4 +65,5 @@ RUN /bin/busybox addgroup -g 1069 python \
     && /bin/busybox chown 1069:1069 "$HOME" "$DENO_DIR" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
 
 USER 1069:1069
+RUN ["/home/python/.venv/bin/python", "-c", "from datafortelling_utils.config import bigquery_kilde"]
 ENTRYPOINT ["python", "main.py"]
