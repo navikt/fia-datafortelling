@@ -9,8 +9,12 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-assert os.getuid() != 0, "Expected a non-root runtime user"
-with TemporaryDirectory() as directory:
+assert (os.getuid(), os.getgid()) == (1069, 1069), "Expected the Nais runtime user"
+for variable in ("XDG_CACHE_HOME", "XDG_DATA_HOME", "DENO_DIR"):
+    with TemporaryDirectory(dir=os.environ[variable]):
+        pass
+
+with TemporaryDirectory(dir=Path.cwd()) as directory:
     workdir = Path(directory)
     (workdir / "smoke.qmd").write_text(
         """---

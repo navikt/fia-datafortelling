@@ -35,6 +35,7 @@ FROM ${PYTHON_IMAGE}:3.14 AS runtime
 USER 0:0
 WORKDIR /home/python
 ENV PATH="/home/python/.venv/bin:/opt/quarto/bin:/bin:$PATH" \
+    HOME=/home/python \
     QUARTO_PYTHON="/home/python/.venv/bin/python" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -53,12 +54,16 @@ COPY --from=build /opt/quarto /opt/quarto
 COPY --from=build /tmp/builder-python-version /tmp/builder-python-version
 RUN ["/usr/bin/python", "-c", "import pathlib,sys; expected=pathlib.Path('/tmp/builder-python-version').read_text(); actual='.'.join(map(str,sys.version_info[:3])); assert actual == expected, f'Python patch mismatch: builder={expected}, runtime={actual}'; pathlib.Path('/tmp/builder-python-version').unlink()"]
 
-COPY --chown=65532:65532 _quarto.yml index.qmd main.py ./
-COPY --chown=65532:65532 src/ /src/
-COPY --chown=65532:65532 datafortelling/ datafortelling/
-COPY --chown=65532:65532 assets/ assets/
+COPY --chown=1069:1069 _quarto.yml index.qmd main.py ./
+COPY --chown=1069:1069 src/ /src/
+COPY --chown=1069:1069 datafortelling/ datafortelling/
+COPY --chown=1069:1069 assets/ assets/
 
-RUN ["/usr/bin/python", "-c", "from pathlib import Path; import os; paths=['/home/python','/home/python/deno','/home/python/cache','/home/python/share']; [Path(p).mkdir(parents=True, exist_ok=True) for p in paths]; [os.chown(p,65532,65532) for p in paths]"]
+# Nais runs the job with UID and GID 1069.
+RUN /bin/busybox addgroup -g 1069 python \
+    && /bin/busybox adduser -D -H -u 1069 -G python -h /home/python python \
+    && /bin/busybox mkdir -p "$DENO_DIR" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" \
+    && /bin/busybox chown 1069:1069 "$HOME" "$DENO_DIR" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
 
-USER 65532:65532
+USER 1069:1069
 ENTRYPOINT ["python", "main.py"]
