@@ -1,72 +1,64 @@
-ARG PYTHON_VERSION=3.14.6
+ARG PYTHON_IMAGE=europe-north1-docker.pkg.dev/cgr-nav/pull-through/nav.no/python
 
-FROM python:${PYTHON_VERSION} AS compile-image
+FROM ${PYTHON_IMAGE}:3.14-dev AS build
+ARG TARGETARCH
 
-ENV CPU=amd64
-# for å bygge for Apple Silicon Mac til local kjøring:
-# ENV CPU=arm64
-
-RUN apt-get update \
-    && apt-get upgrade -y \
-    && apt-get install -yq --no-install-recommends jq \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN QUARTO_VERSION=$(wget -qO- https://api.github.com/repos/quarto-dev/quarto-cli/releases/latest | jq '.tag_name' | sed -e 's/[\"v]//g') && \
-    wget https://github.com/quarto-dev/quarto-cli/releases/download/v${QUARTO_VERSION}/quarto-${QUARTO_VERSION}-linux-${CPU}.tar.gz && \
-    tar -xvzf quarto-${QUARTO_VERSION}-linux-${CPU}.tar.gz && \
-    ln -s quarto-${QUARTO_VERSION} quarto-dist && \
-    rm -rf quarto-${QUARTO_VERSION}-linux-${CPU}.tar.gz
-
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
-
-RUN touch README.md
-
-COPY uv.lock pyproject.toml ./
-COPY src/ src/
-
-RUN uv sync --frozen --no-dev --compile-bytecode
-
-FROM python:${PYTHON_VERSION}-slim AS runner-image
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1
-
+USER 0:0
 WORKDIR /home/python
+ENV UV_PYTHON=/usr/bin/python \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/home/python/.venv \
+    UV_COMPILE_BYTECODE=1
 
-RUN apt-get update \
-    && apt-get upgrade -y \
-    && apt-get purge -y imagemagick git-man golang libexpat1-dev \
-    && apt-get -y autoremove \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-RUN groupadd -g 1069 python && \
-    useradd -r -u 1069 -g python python
+COPY src/ src/
+RUN touch README.md && uv sync --frozen --no-dev
 
-COPY --from=compile-image ./.venv ./.venv
-COPY --from=compile-image /quarto-dist ./quarto-dist
-RUN ln -s /home/python/quarto-dist/bin/quarto /usr/local/bin/quarto
+RUN ["/usr/bin/python", "-c", "import pathlib,sys; pathlib.Path('/tmp/builder-python-version').write_text('.'.join(map(str, sys.version_info[:3])))"]
 
-ENV PATH="/home/python/.venv/bin:$PATH" \
+RUN case "$TARGETARCH" in \
+        amd64) QUARTO_ARCH=amd64 ;; \
+        arm64) QUARTO_ARCH=arm64 ;; \
+        *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && wget -q "https://github.com/quarto-dev/quarto-cli/releases/download/v1.11.9/quarto-1.11.9-linux-${QUARTO_ARCH}.tar.gz" -O /tmp/quarto.tar.gz \
+    && mkdir -p /opt/quarto \
+    && tar -xzf /tmp/quarto.tar.gz -C /opt/quarto --strip-components=1 \
+    && rm /tmp/quarto.tar.gz
+
+RUN ["/usr/bin/python", "-c", "import pathlib,shutil; source=pathlib.Path('/usr/lib/libcrypt.so.1'); assert source.is_file(), f'Missing libcrypt: {source}'; target=pathlib.Path('/tmp/libcrypt.so.1'); shutil.copyfile(source,target); assert target.is_file() and not target.is_symlink(), f'Expected a real libcrypt file: {target}'"]
+
+FROM ${PYTHON_IMAGE}:3.14 AS runtime
+
+USER 0:0
+WORKDIR /home/python
+ENV PATH="/home/python/.venv/bin:/opt/quarto/bin:/bin:$PATH" \
     QUARTO_PYTHON="/home/python/.venv/bin/python" \
     PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     DENO_DIR=/home/python/deno \
     XDG_CACHE_HOME=/home/python/cache \
     XDG_DATA_HOME=/home/python/share
 
-# Config for quarto
-COPY _quarto.yml .
-COPY index.qmd .
-COPY main.py .
-# Python scripts
-COPY src/ /src
-# Datafortellinger
-COPY datafortelling/ datafortelling/
-# Assets (logo)
-COPY assets/ assets/
+# Quarto needs Bash/env and basic tools; BusyBox provides env, sh, and the required utilities.
+COPY --from=build /bin/bash /bin/bash
+COPY --from=build /bin/busybox /bin/busybox
+COPY --from=build /tmp/libcrypt.so.1 /usr/lib/libcrypt.so.1
+RUN ["/usr/bin/python", "-c", "from pathlib import Path; tools=('/usr/bin/env','/bin/sh','/bin/dirname','/bin/basename','/bin/readlink','/bin/uname','/bin/cat','/bin/which'); [(Path(tool).unlink(missing_ok=True),Path(tool).symlink_to('/bin/busybox')) for tool in tools]"]
 
-RUN chown python:python /home/python -R
+COPY --from=build /home/python/.venv /home/python/.venv
+COPY --from=build /opt/quarto /opt/quarto
+COPY --from=build /tmp/builder-python-version /tmp/builder-python-version
+RUN ["/usr/bin/python", "-c", "import pathlib,sys; expected=pathlib.Path('/tmp/builder-python-version').read_text(); actual='.'.join(map(str,sys.version_info[:3])); assert actual == expected, f'Python patch mismatch: builder={expected}, runtime={actual}'; pathlib.Path('/tmp/builder-python-version').unlink()"]
 
-USER 1069
+COPY --chown=65532:65532 _quarto.yml index.qmd main.py ./
+COPY --chown=65532:65532 src/ /src/
+COPY --chown=65532:65532 datafortelling/ datafortelling/
+COPY --chown=65532:65532 assets/ assets/
 
-ENTRYPOINT ["python",  "main.py"]
+RUN ["/usr/bin/python", "-c", "from pathlib import Path; import os; paths=['/home/python','/home/python/deno','/home/python/cache','/home/python/share']; [Path(p).mkdir(parents=True, exist_ok=True) for p in paths]; [os.chown(p,65532,65532) for p in paths]"]
+
+USER 65532:65532
+ENTRYPOINT ["python", "main.py"]
