@@ -9,6 +9,7 @@ Prosjektet bygges med github [workflow](https://docs.github.com/en/actions/writi
 	- [Git pre-commit hooks](#git-pre-commit-hooks)
 	- [Sett opp virtuelt miljø](#sett-opp-virtuelt-miljø)
 - [Kjør prosjektet](#kjør-prosjektet)
+	- [Bygg og test imaget lokalt](#bygg-og-test-imaget-lokalt)
 - [Vedlikehold og videreutvikling](#vedlikehold-og-videreutvikling)
 	- [Python-tester](#python-tester)
 	- [Oppdatering av avhengigheter](#oppdatering-av-avhengigheter)
@@ -57,30 +58,24 @@ Datafortellingene renderes og lastes opp til NADA med [main.py](main.py). Ferdig
 2. Sett `PROJECT` og `DATASET` til datakilden du har tilgang til, for eksempel `export PROJECT=pia-dev-214a` og `export DATASET=pia_bigquery_sink_v1_dataset_dev`. Kjør `uv run main.py` for å rendere alle datafortellingene. Uten opplastingsrettigheter avslutter lokal kjøring med feil etter rendering, men filene blir liggende i `pages`.
 3. Åpne output filen i [index.html](pages/index.html) i en nettleser.
 
-## Bygg datafortellinger i docker lokalt
-For å teste at datafortellingen kjører i docker lokalt må man supplere docker-imaget med en Application Default Credentials (ADC) fil. Denne genererer man på forhånd og limer inn i variabelen `ADC` i scriptet.
+## Bygg og test imaget lokalt
 
+Docker trenger lesetilgang til Navs Artifact Registry når det henter Chainguard-baseimagene. Bygg for samme plattform som CI:
 
-0. Sett `ENV CPU=arm64` i Dockerfile om du kjører lokalt på Apple Silicon Mac
-
-1. Sett riktig prosjekt for gcloud
 ```bash
-gcloud config set project <PROSJEKT>
+docker build --platform linux/amd64 -t datafortelling .
+sh tests/quarto-image-smoke.sh datafortelling
 ```
 
-2. Oppdater ADC
-```bash
-gcloud auth application-default login
-```
+Røyktesten rendrer en Quarto-side med en Python-celle og en Plotly-figur. Den trenger ikke BigQuery eller Google-legitimasjon, og laster ikke opp noe.
 
-3. eksporter path til `ADC` (output fra kommando over)
-```bash
-export ADC=path/til/adc.json
-```
+For å teste en side med data fra BigQuery trenger du tilgang til datasettet. Kjør `gcloud auth application-default login`, sett `ADC` til banen til legitimasjonsfilen og eksporter `PROJECT` og `DATASET` som beskrevet over. Overstyr imagets entrypoint med `quarto` for å rendre uten opplasting til NADA.
 
-4. Kjør docker imaget, med ADC filen som et volume. -e `LOCAL=1` Gjør så python scriptet main.py ikke laster opp til NADA.
 ```bash
-docker run -e GOOGLE_APPLICATION_CREDENTIALS=/tmp/keys/adc.json -v $ADC:/tmp/keys/adc.json:ro datafortelling
+docker run --rm --platform linux/amd64 -e PROJECT -e DATASET \
+  -e GOOGLE_APPLICATION_CREDENTIALS=/tmp/keys/adc.json \
+  -v "$ADC:/tmp/keys/adc.json:ro" --entrypoint quarto \
+  datafortelling render datafortelling/sak/norge.qmd
 ```
 
 ## Kjør kun én datafortelling
@@ -104,7 +99,7 @@ Velg "Trigger run" fra [NAIS console](https://console.nav.cloud.nais.io/team/pia
 
 ## Deploy en egen kopi i prod fra en branch
 
-En push til `upgrade-vulnerabilities` bygger imaget, kjører tester og skanner imaget før workflowen deployer `fia-datafortelling-2` til `prod-gcp`. Scanningen stopper deploy ved fikserbare CRITICAL-funn. Den nye jobben kjører én gang ved deploy, uten daglig tidsplan. Den leser samme prod-datasett som `fia-datafortelling`, men laster opp til en egen Quarto-ressurs med ID `27312d46-19d4-4a22-8882-8c481045db7f`. Verdiene ligger i [.nais/prod-copy.yaml](.nais/prod-copy.yaml). Push til `main` deployer fortsatt bare den opprinnelige prod-jobben. Dev-manifestet ligger i repoet, men denne branchen deployer ikke lenger til dev.
+En push til branchen som er angitt i `deploy-prod-copy-branch` i [deploy-workflowen](.github/workflows/deploy.yml), bygger imaget, kjører tester og skanner imaget før workflowen deployer `fia-datafortelling-2` til `prod-gcp`. Skanningen stopper deploy ved fikserbare CRITICAL-funn. Kopien kjører én gang ved deploy, uten daglig tidsplan. Den leser samme prod-datasett som `fia-datafortelling`, men laster opp til en egen Quarto-ressurs. Verdiene ligger i [.nais/prod-copy.yaml](.nais/prod-copy.yaml). Push til denne branchen deployer verken til dev eller til den ordinære prod-jobben.
 
 Før første push må teamet bekrefte at `fia-quarto-secrets` i Nais Console for `pia` i `prod-gcp` kan laste opp til den nye Quarto-ressursen, og at ressursen har samme lesetilgang som dagens side. Ingen tokenverdi skal ligge i Git. En ny Naisjob får egen workload-identitet; kontroller at den kan lese prod-BigQuery når Nais har provisjonert tilgangen.
 
@@ -124,13 +119,10 @@ Kjør testene med `uv run pytest`. CI kjører samme kommando.
 4. Kjør datafortellingene for å sjekke at de fortsatt fungerer som forventet.
 
 ## Oppdatering av Python
-Ved oppdatering av Python må versjonstallet oppdateres flere steder. Python sin siste versjon finner du [her](https://www.python.org/downloads/).
 
-Om du vil oppdatere versjonen av python bør den oppdateres i:
-1. [.python-version](.python-version) (Hvilken python versjon som vil bli brukt av uv og må oppdateres ved versjonsendring)
-2. Versjonen som brukes i [Dockerfile](Dockerfile) bør være det samme som i [.python-version](.python-version)
-3. Om versjonsnummeret endres til noe som er utenfor kravet i [pyproject.toml](pyproject.toml) må det også oppdateres.
-4. Kjør `uv lock --check` for å sjekke om lock-filen er oppdatert, om ikke vil `uv sync`oppdatere den.
+[`.python-version`](.python-version) velger en konkret patchversjon for lokal utvikling og CI-testene. [Dockerfile](Dockerfile) bruker Chainguard-taggene `3.14-dev` og `3.14`. De kan få nye patchversjoner ved neste imagebygg. Den daglige Nais-jobben kjører imaget som allerede er bygget.
+
+Når du bytter Python-serie, oppdaterer du [prosjektkravet](pyproject.toml), `.python-version` og begge Docker-taggene. Kjør `uv lock` og bygg og test imaget på nytt.
 
 ## Linting og formatering
 Dette prosjektet bruker [ruff](https://docs.astral.sh/ruff/) som [linter](https://docs.astral.sh/ruff/linter/) og [formaterer](https://docs.astral.sh/ruff/formatter/) koden. For å kjøre ruff kan du bruke:
