@@ -60,6 +60,10 @@ Datafortellingene renderes og lastes opp til NADA med [main.py](main.py). Ferdig
 
 ## Bygg og test imaget lokalt
 
+Kjører du Colima på Apple Silicon, sett av 8 GiB RAM til Colima før du kjører røyktesten. Den kjører `linux/amd64` under emulering. I lokal testing gikk Pandoc tom for minne med 4 GiB, men testen bestod med 8 GiB. Dette er en anbefaling for lokal kjøring, ikke et minnekrav for Nais-jobben.
+
+Stopp Colima hvis den kjører, og åpne konfigurasjonen med `colima start --edit`. Sett `memory: 8` og lagre. Colima bruker innstillingen også ved senere oppstarter. Å stoppe Colima stopper også containerne i profilen.
+
 Docker trenger lesetilgang til Navs Artifact Registry når det henter Chainguard-baseimagene. Bygg for samme plattform som CI:
 
 ```bash
