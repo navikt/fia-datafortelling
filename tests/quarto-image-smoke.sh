@@ -27,9 +27,16 @@ execute:
 ---
 
 ```{python}
+import os
+
 import pandas as pd
 import plotly.express as px
 
+from datafortelling_utils.config import bigquery_kilde
+
+os.environ["PROJECT"] = "smoke-project"
+os.environ["DATASET"] = "smoke_dataset"
+assert bigquery_kilde() == ("smoke-project", "smoke_dataset")
 print("quarto-python-cell-executed")
 data = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
 px.line(data, x="x", y="y")
